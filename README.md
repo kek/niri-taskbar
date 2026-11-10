@@ -159,6 +159,9 @@ For a light background, something like this is likely good:
 }
 ```
 
+Each workspace has a numbered button before its windows. These buttons have the
+`workspace` class, plus `focused`, `active`, `urgent` and `empty` as applicable.
+
 If you apply custom CSS classes using application rules as described above,
 then those can be styled in the same way. For instance, with the `unread` class
 demonstrated above, you could add a border highlight like so:

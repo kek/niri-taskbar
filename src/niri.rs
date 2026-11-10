@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use futures::Stream;
-use niri_ipc::{Action, Event, Output, Reply, Request, Workspace, socket::Socket};
+use niri_ipc::{
+    Action, Event, Output, Reply, Request, Workspace, WorkspaceReferenceArg, socket::Socket,
+};
 pub use state::{Snapshot, Window};
 pub use window_stream::WindowStream;
 
@@ -25,6 +27,15 @@ impl Niri {
     #[tracing::instrument(level = "TRACE", err)]
     pub fn activate_window(&self, id: u64) -> Result<(), Error> {
         let reply = request(Request::Action(Action::FocusWindow { id }))?;
+        reply::typed!(Handled, reply)
+    }
+
+    /// Requests that the given workspace ID should be focused.
+    #[tracing::instrument(level = "TRACE", err)]
+    pub fn activate_workspace(&self, id: u64) -> Result<(), Error> {
+        let reply = request(Request::Action(Action::FocusWorkspace {
+            reference: WorkspaceReferenceArg::Id(id),
+        }))?;
         reply::typed!(Handled, reply)
     }
 

@@ -263,6 +263,63 @@ impl Button {
     }
 }
 
+/// A button showing a workspace's number, which focuses that workspace when clicked.
+pub struct WorkspaceButton {
+    button: gtk::Button,
+}
+
+impl WorkspaceButton {
+    /// Instantiates a new button for the workspace with the given ID.
+    pub fn new(state: &State, workspace_id: u64) -> Self {
+        let button = gtk::Button::new();
+        button.set_relief(ReliefStyle::None);
+        button.style_context().add_class("workspace");
+
+        BUTTON_CSS_PROVIDER.with(|provider| {
+            button
+                .style_context()
+                .add_provider(provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        });
+
+        let state = state.clone();
+        button.connect_clicked(move |_| {
+            if let Err(e) = state.niri().activate_workspace(workspace_id) {
+                tracing::warn!(%e, id = workspace_id, "error trying to focus workspace");
+            }
+        });
+
+        Self { button }
+    }
+
+    /// Updates the number and state classes shown on the button.
+    pub fn update(&self, workspace: &niri_ipc::Workspace, empty: bool) {
+        // Setting a label rebuilds the button's child, and snapshots arrive often.
+        let label = workspace.idx.to_string();
+        if self.button.label().as_deref() != Some(label.as_str()) {
+            self.button.set_label(&label);
+        }
+
+        let context = self.button.style_context();
+        for (class, enabled) in [
+            ("focused", workspace.is_focused),
+            ("active", workspace.is_active),
+            ("urgent", workspace.is_urgent),
+            ("empty", empty),
+        ] {
+            if enabled {
+                context.add_class(class);
+            } else {
+                context.remove_class(class);
+            }
+        }
+    }
+
+    /// Returns the actual [`gtk::Button`] widget.
+    pub fn widget(&self) -> &gtk::Button {
+        &self.button
+    }
+}
+
 trait BorderExt {
     fn vertical_size(&self) -> i32;
 }

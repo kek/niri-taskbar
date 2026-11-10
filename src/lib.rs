@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
-use button::Button;
+use button::{Button, WorkspaceButton};
 use config::Config;
 use error::Error;
 use futures::StreamExt;
@@ -86,6 +86,7 @@ struct Instance {
     container: gtk::Box,
     last_snapshot: Option<Snapshot>,
     state: State,
+    workspace_buttons: BTreeMap<u64, WorkspaceButton>,
 }
 
 impl Instance {
@@ -95,6 +96,7 @@ impl Instance {
             container,
             last_snapshot: None,
             state,
+            workspace_buttons: Default::default(),
         }
     }
 
@@ -113,8 +115,8 @@ impl Instance {
         while let Some(event) = stream.next().await {
             match event {
                 Event::Notification(notification) => self.process_notification(notification).await,
-                Event::WindowSnapshot(windows) => {
-                    self.process_window_snapshot(windows, output_filter.clone())
+                Event::WindowSnapshot(snapshot) => {
+                    self.process_window_snapshot(snapshot, output_filter.clone())
                         .await
                 }
                 Event::Workspaces(_) => {
@@ -204,7 +206,7 @@ impl Instance {
         // figure out which toplevel is associated with the notification.
         //
         // Obviously, for that, we need toplevels.
-        let Some(toplevels) = &self.last_snapshot else {
+        let Some(toplevels) = self.last_snapshot.as_ref().map(|s| &s.windows) else {
             return;
         };
 
@@ -358,46 +360,79 @@ impl Instance {
     #[tracing::instrument(level = "DEBUG", skip(self))]
     async fn process_window_snapshot(
         &mut self,
-        windows: Snapshot,
+        snapshot: Snapshot,
         filter: Arc<Mutex<output::Filter>>,
     ) {
-        // We need to track which, if any, windows are no longer present.
+        // We need to track which, if any, windows and workspaces are no longer present.
         let mut omitted = self.buttons.keys().copied().collect::<BTreeSet<_>>();
+        let mut omitted_workspaces = self
+            .workspace_buttons
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>();
 
-        for window in windows.iter().filter(|window| {
-            filter
-                .lock()
-                .expect("output filter lock")
-                .should_show(window.output().unwrap_or_default())
-        }) {
-            let button = match self.buttons.entry(window.id) {
+        let filter = filter.lock().expect("output filter lock");
+
+        // Each widget is pushed to the back as we reach it, so walking the workspaces in order and
+        // each workspace's windows after it lays the bar out as "1 <a> <b> 2 <c>".
+        for workspace in snapshot
+            .workspaces
+            .iter()
+            .filter(|workspace| filter.should_show(workspace.output.as_deref().unwrap_or_default()))
+        {
+            let windows: Vec<_> = snapshot
+                .windows
+                .iter()
+                .filter(|window| window.workspace_id == Some(workspace.id))
+                .collect();
+
+            let workspace_button = match self.workspace_buttons.entry(workspace.id) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let button = Button::new(&self.state, window);
-
-                    // Implicitly adding the button widget to the box as we create it simplifies
-                    // reordering, since it means we can just do it as we go.
+                    let button = WorkspaceButton::new(&self.state, workspace.id);
                     self.container.add(button.widget());
                     entry.insert(button)
                 }
             };
 
-            // Update the window properties.
-            button.set_focus(window.is_focused);
-            button.set_title(window.title.as_deref());
+            workspace_button.update(workspace, windows.is_empty());
+            omitted_workspaces.remove(&workspace.id);
+            self.container.reorder_child(workspace_button.widget(), -1);
 
-            // Ensure we don't remove this button from the container.
-            omitted.remove(&window.id);
+            for window in windows {
+                let button = match self.buttons.entry(window.id) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        let button = Button::new(&self.state, window);
 
-            // Since we get the windows in order in the snapshot, we can just
-            // push this to the back and then let other widgets push in front as
-            // we iterate.
-            self.container.reorder_child(button.widget(), -1);
+                        // Implicitly adding the button widget to the box as we create it simplifies
+                        // reordering, since it means we can just do it as we go.
+                        self.container.add(button.widget());
+                        entry.insert(button)
+                    }
+                };
+
+                // Update the window properties.
+                button.set_focus(window.is_focused);
+                button.set_title(window.title.as_deref());
+
+                // Ensure we don't remove this button from the container.
+                omitted.remove(&window.id);
+
+                self.container.reorder_child(button.widget(), -1);
+            }
         }
 
-        // Remove any windows that no longer exist.
+        drop(filter);
+
+        // Remove any windows and workspaces that no longer exist.
         for id in omitted.into_iter() {
             if let Some(button) = self.buttons.remove(&id) {
+                self.container.remove(button.widget());
+            }
+        }
+        for id in omitted_workspaces.into_iter() {
+            if let Some(button) = self.workspace_buttons.remove(&id) {
                 self.container.remove(button.widget());
             }
         }
@@ -406,7 +441,7 @@ impl Instance {
         self.container.show_all();
 
         // Update the last snapshot.
-        self.last_snapshot = Some(windows);
+        self.last_snapshot = Some(snapshot);
     }
 }
 

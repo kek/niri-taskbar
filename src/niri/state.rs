@@ -43,6 +43,16 @@ impl WindowSet {
                     self.0 = Some(Inner::Ready(state));
                 }
             },
+            Event::WorkspaceActivated { id, focused } => {
+                if let Some(Inner::Ready(state)) = &mut self.0 {
+                    state.activate_workspace(id, focused);
+                }
+            }
+            Event::WorkspaceUrgencyChanged { id, urgent } => {
+                if let Some(Inner::Ready(state)) = &mut self.0 {
+                    state.set_workspace_urgent(id, urgent);
+                }
+            }
             Event::WindowClosed { id } => {
                 if let Some(Inner::Ready(state)) = &mut self.0 {
                     state.remove_window(id);
@@ -145,6 +155,30 @@ impl Niri {
         self.workspaces = workspaces.into_iter().map(|ws| (ws.id, ws)).collect();
     }
 
+    fn activate_workspace(&mut self, id: u64, focused: bool) {
+        // Each output has its own active workspace, but only one workspace is focused overall.
+        let Some(output) = self.workspaces.get(&id).map(|ws| ws.output.clone()) else {
+            tracing::warn!(id, "got activation for unknown workspace");
+            return;
+        };
+
+        for workspace in self.workspaces.values_mut() {
+            let activated = workspace.id == id;
+            if workspace.output == output {
+                workspace.is_active = activated;
+            }
+            if focused {
+                workspace.is_focused = activated;
+            }
+        }
+    }
+
+    fn set_workspace_urgent(&mut self, id: u64, urgent: bool) {
+        if let Some(workspace) = self.workspaces.get_mut(&id) {
+            workspace.is_urgent = urgent;
+        }
+    }
+
     fn set_focus(&mut self, id: Option<u64>) {
         // We have to manually patch up the window is_focused values.
         for window in self.windows.values_mut() {
@@ -206,28 +240,38 @@ impl Niri {
                 .then_with(|| a.window.id.cmp(&b.window.id))
         });
 
-        wws.into_iter()
+        let windows = wws
+            .into_iter()
             .map(|ww| Window {
                 window: ww.window.clone(),
-                output: ww.workspace.output.clone(),
             })
-            .collect()
+            .collect();
+
+        let mut workspaces: Vec<_> = self.workspaces.values().cloned().collect();
+        workspaces.sort_by(|a, b| {
+            a.output
+                .cmp(&b.output)
+                .then_with(|| a.idx.cmp(&b.idx))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        Snapshot {
+            workspaces,
+            windows,
+        }
     }
 }
 
-/// A snapshot of current toplevel windows, ordered by workspace index.
-pub type Snapshot = Vec<Window>;
+/// A snapshot of current workspaces and toplevel windows, each in display order.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub workspaces: Vec<Workspace>,
+    pub windows: Vec<Window>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Window {
     window: NiriWindow,
-    output: Option<String>,
-}
-
-impl Window {
-    pub fn output(&self) -> Option<&str> {
-        self.output.as_deref()
-    }
 }
 
 impl Deref for Window {
