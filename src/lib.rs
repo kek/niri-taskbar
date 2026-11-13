@@ -385,6 +385,16 @@ impl Instance {
                 .iter()
                 .filter(|window| window.workspace_id == Some(workspace.id))
                 .collect();
+            let empty = windows.is_empty();
+
+            // Inactive workspaces keep their number but hide their windows.
+            let windows = if self.state.config().active_workspace_windows_only()
+                && !workspace.is_active
+            {
+                Vec::new()
+            } else {
+                windows
+            };
 
             let workspace_button = match self.workspace_buttons.entry(workspace.id) {
                 Entry::Occupied(entry) => entry.into_mut(),
@@ -395,7 +405,7 @@ impl Instance {
                 }
             };
 
-            workspace_button.update(workspace, windows.is_empty());
+            workspace_button.update(workspace, empty);
             omitted_workspaces.remove(&workspace.id);
             self.container.reorder_child(workspace_button.widget(), -1);
 

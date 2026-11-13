@@ -117,6 +117,21 @@ Note that multiple output support is currently experimental, and may have some
 quirks. Please open an issue with your use case if it's not working as you
 expect!
 
+### Active workspace only
+
+By default, every workspace's windows are listed after its number. Enable
+`active_workspace_windows_only` to keep all the workspace numbers but list only
+the active workspace's windows:
+
+```jsonc
+{
+  "cffi/niri-taskbar": {
+    // other settings
+    "active_workspace_windows_only": true,
+  },
+}
+```
+
 ### Notifications
 
 You can enable the `notifications` configuration option to have the taskbar

@@ -13,6 +13,8 @@ pub struct Config {
     notifications: Notifications,
     #[serde(default)]
     show_all_outputs: bool,
+    #[serde(default)]
+    active_workspace_windows_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,6 +100,11 @@ impl Config {
 
     pub fn show_all_outputs(&self) -> bool {
         self.show_all_outputs
+    }
+
+    /// Returns true if only the active workspace's windows should be shown.
+    pub fn active_workspace_windows_only(&self) -> bool {
+        self.active_workspace_windows_only
     }
 }
 
