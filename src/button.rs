@@ -258,7 +258,13 @@ impl Button {
                     }
                 },
             )
-            .and_then(|pixbuf| pixbuf.create_surface(0, button.window().as_ref()))
+            // The pixbuf was loaded at the button's scale factor, so the surface must use the
+            // same one. Scale 0 means "ask the window", which falls back to 1 while the button has
+            // no window yet (as inside a closed revealer); the icon then comes out twice as large
+            // on a 2x display, and each re-layout doubles the bar again.
+            .and_then(|pixbuf| {
+                pixbuf.create_surface(button.scale_factor(), button.window().as_ref())
+            })
             .map(|surface| gtk::Image::from_surface(Some(&surface)))
     }
 }
