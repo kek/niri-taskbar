@@ -15,6 +15,8 @@ pub struct Config {
     show_all_outputs: bool,
     #[serde(default)]
     active_workspace_windows_only: bool,
+    #[serde(default)]
+    workspace_transition_ms: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +107,11 @@ impl Config {
     /// Returns true if only the active workspace's windows should be shown.
     pub fn active_workspace_windows_only(&self) -> bool {
         self.active_workspace_windows_only
+    }
+
+    /// Returns how long workspace window groups take to slide open or closed.
+    pub fn workspace_transition_ms(&self) -> u32 {
+        self.workspace_transition_ms.unwrap_or(200)
     }
 }
 

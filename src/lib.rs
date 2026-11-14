@@ -18,7 +18,8 @@ use waybar_cffi::{
     gtk::{
         self, Orientation, gio,
         glib::MainContext,
-        traits::{BoxExt, ContainerExt, StyleContextExt, WidgetExt},
+        prelude::Cast,
+        traits::{BoxExt, ContainerExt, RevealerExt, StyleContextExt, WidgetExt},
     },
     waybar_module,
 };
@@ -86,7 +87,35 @@ struct Instance {
     container: gtk::Box,
     last_snapshot: Option<Snapshot>,
     state: State,
-    workspace_buttons: BTreeMap<u64, WorkspaceButton>,
+    workspaces: BTreeMap<u64, WorkspaceGroup>,
+}
+
+/// A workspace's number button, followed by its window buttons inside a revealer so that they can
+/// slide open and closed as the workspace becomes active or inactive.
+struct WorkspaceGroup {
+    button: WorkspaceButton,
+    revealer: gtk::Revealer,
+    windows: gtk::Box,
+}
+
+impl WorkspaceGroup {
+    fn new(state: &State, workspace_id: u64, transition_ms: u32) -> Self {
+        let button = WorkspaceButton::new(state, workspace_id);
+
+        let windows = gtk::Box::new(Orientation::Horizontal, 0);
+        windows.style_context().add_class("workspace-windows");
+
+        let revealer = gtk::Revealer::new();
+        revealer.set_transition_type(gtk::RevealerTransitionType::SlideRight);
+        revealer.set_transition_duration(transition_ms);
+        revealer.add(&windows);
+
+        Self {
+            button,
+            revealer,
+            windows,
+        }
+    }
 }
 
 impl Instance {
@@ -96,7 +125,7 @@ impl Instance {
             container,
             last_snapshot: None,
             state,
-            workspace_buttons: Default::default(),
+            workspaces: Default::default(),
         }
     }
 
@@ -365,16 +394,14 @@ impl Instance {
     ) {
         // We need to track which, if any, windows and workspaces are no longer present.
         let mut omitted = self.buttons.keys().copied().collect::<BTreeSet<_>>();
-        let mut omitted_workspaces = self
-            .workspace_buttons
-            .keys()
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let mut omitted_workspaces = self.workspaces.keys().copied().collect::<BTreeSet<_>>();
 
+        let active_only = self.state.config().active_workspace_windows_only();
+        let transition_ms = self.state.config().workspace_transition_ms();
         let filter = filter.lock().expect("output filter lock");
 
-        // Each widget is pushed to the back as we reach it, so walking the workspaces in order and
-        // each workspace's windows after it lays the bar out as "1 <a> <b> 2 <c>".
+        // Each workspace's number and window group is pushed to the back as we reach it, so
+        // walking the workspaces in order lays the bar out as "1 <a> <b> 2 <c>".
         for workspace in snapshot
             .workspaces
             .iter()
@@ -385,65 +412,66 @@ impl Instance {
                 .iter()
                 .filter(|window| window.workspace_id == Some(workspace.id))
                 .collect();
-            let empty = windows.is_empty();
 
-            // Inactive workspaces keep their number but hide their windows.
-            let windows = if self.state.config().active_workspace_windows_only()
-                && !workspace.is_active
-            {
-                Vec::new()
-            } else {
-                windows
-            };
-
-            let workspace_button = match self.workspace_buttons.entry(workspace.id) {
+            let group = match self.workspaces.entry(workspace.id) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let button = WorkspaceButton::new(&self.state, workspace.id);
-                    self.container.add(button.widget());
-                    entry.insert(button)
+                    let group = WorkspaceGroup::new(&self.state, workspace.id, transition_ms);
+                    self.container.add(group.button.widget());
+                    self.container.add(&group.revealer);
+                    entry.insert(group)
                 }
             };
 
-            workspace_button.update(workspace, empty);
+            group.button.update(workspace, windows.is_empty());
             omitted_workspaces.remove(&workspace.id);
-            self.container.reorder_child(workspace_button.widget(), -1);
+            self.container.reorder_child(group.button.widget(), -1);
+            self.container.reorder_child(&group.revealer, -1);
 
             for window in windows {
                 let button = match self.buttons.entry(window.id) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        let button = Button::new(&self.state, window);
-
-                        // Implicitly adding the button widget to the box as we create it simplifies
-                        // reordering, since it means we can just do it as we go.
-                        self.container.add(button.widget());
-                        entry.insert(button)
-                    }
+                    Entry::Vacant(entry) => entry.insert(Button::new(&self.state, window)),
                 };
+
+                // New windows, and windows moved from another workspace, go into this
+                // workspace's group.
+                let widget = button.widget();
+                let group_widget: &gtk::Widget = group.windows.upcast_ref();
+                if widget.parent().as_ref() != Some(group_widget) {
+                    remove_from_parent(widget);
+                    group.windows.add(widget);
+                }
 
                 // Update the window properties.
                 button.set_focus(window.is_focused);
                 button.set_title(window.title.as_deref());
 
-                // Ensure we don't remove this button from the container.
+                // Ensure we don't remove this button.
                 omitted.remove(&window.id);
 
-                self.container.reorder_child(button.widget(), -1);
+                group.windows.reorder_child(widget, -1);
             }
+
+            // Inactive workspaces keep their number but slide their windows closed.
+            group
+                .revealer
+                .set_reveal_child(!active_only || workspace.is_active);
         }
 
         drop(filter);
 
-        // Remove any windows and workspaces that no longer exist.
+        // Remove any windows and workspaces that no longer exist. Windows are removed first, and
+        // any window still present has already moved to its current workspace's group.
         for id in omitted.into_iter() {
             if let Some(button) = self.buttons.remove(&id) {
-                self.container.remove(button.widget());
+                remove_from_parent(button.widget());
             }
         }
         for id in omitted_workspaces.into_iter() {
-            if let Some(button) = self.workspace_buttons.remove(&id) {
-                self.container.remove(button.widget());
+            if let Some(group) = self.workspaces.remove(&id) {
+                self.container.remove(group.button.widget());
+                self.container.remove(&group.revealer);
             }
         }
 
@@ -471,5 +499,15 @@ impl<'a> PidWindowMap<'a> {
 
     fn get(&self, pid: i64) -> Option<&'a Window> {
         self.0.get(&pid).copied()
+    }
+}
+
+/// Removes a widget from whichever container currently holds it, if any.
+fn remove_from_parent(widget: &impl gtk::glib::IsA<gtk::Widget>) {
+    if let Some(parent) = widget
+        .parent()
+        .and_then(|parent| parent.downcast::<gtk::Container>().ok())
+    {
+        parent.remove(widget);
     }
 }

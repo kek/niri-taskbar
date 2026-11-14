@@ -132,6 +132,10 @@ the active workspace's windows:
 }
 ```
 
+Switching workspaces then slides the old workspace's windows closed and the new
+one's open. `workspace_transition_ms` sets how long that takes (200 by default;
+0 turns the animation off).
+
 ### Notifications
 
 You can enable the `notifications` configuration option to have the taskbar
