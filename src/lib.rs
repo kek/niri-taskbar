@@ -413,6 +413,15 @@ impl Instance {
                 .filter(|window| window.workspace_id == Some(workspace.id))
                 .collect();
 
+            // Niri always keeps one empty workspace after the last used one on each output, so it
+            // isn't really a workspace yet. Skip its number unless it is the one being shown.
+            let is_last_on_output = !snapshot.workspaces.iter().any(|other| {
+                other.output == workspace.output && other.idx > workspace.idx
+            });
+            if is_last_on_output && windows.is_empty() && !workspace.is_active {
+                continue;
+            }
+
             let group = match self.workspaces.entry(workspace.id) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
